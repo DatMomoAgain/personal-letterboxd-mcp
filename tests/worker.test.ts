@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { SkillsClient } from "@modelcontextprotocol/client/ext/skills";
 import worker from "../src/index.ts";
 import { NO_DATA_MESSAGE } from "../src/server.ts";
 import type { Dataset } from "../src/types.ts";
@@ -104,7 +106,7 @@ describe("worker MCP", () => {
 
   it("memory tools persist to KV under 'memory'", async () => {
     const kv = fakeKv(fixture());
-    await worker.fetch(rpc(`/mcp/${TOKEN}`, call("remember", { note: "Loves set pieces" })), env(fixture(), TOKEN, kv));
+    await worker.fetch(rpc(`/mcp/${TOKEN}`, call("add_taste_note", { note: "Loves set pieces" })), env(fixture(), TOKEN, kv));
     expect(JSON.parse(kv.store.get("memory")!).notes[0].text).toBe("Loves set pieces");
   });
 
@@ -113,5 +115,28 @@ describe("worker MCP", () => {
     const body: any = await res.json();
     expect(body.result.isError).toBe(true);
     expect(body.result.content[0].text).toBe(NO_DATA_MESSAGE);
+  });
+
+  it("a 2026-07-28 client gets the standing instructions, the tools and the skills", async () => {
+    const kv = fakeKv(fixture());
+    kv.store.set("memory", JSON.stringify({ notes: [], standing: [{ id: "s1", text: "No spoilers.", createdAt: "", updatedAt: "" }] }));
+    const fetcher = (input: RequestInfo | URL, init?: RequestInit) => worker.fetch(new Request(input, init), env(fixture(), TOKEN, kv));
+    const client = new Client({ name: "test", version: "0.0.0" }, { versionNegotiation: { mode: { pin: "2026-07-28" } } });
+    await client.connect(new StreamableHTTPClientTransport(new URL(`${ORIGIN}/mcp/${TOKEN}`), { fetch: fetcher as typeof fetch }));
+    expect(client.getProtocolEra()).toBe("modern");
+    expect(client.getInstructions()).toContain("- No spoilers.");
+    expect((await client.listTools()).tools.map((t) => t.name)).toContain("list_title_notes");
+
+    const skills = new SkillsClient(client);
+    expect(skills.supported).toBe(true);
+    const { skills: listed } = await skills.list();
+    expect(listed.map((s) => s.uri).sort()).toEqual([
+      "skill://judging-taste/SKILL.md",
+      "skill://keeping-memory/SKILL.md",
+      "skill://recommending/SKILL.md",
+    ]);
+    const read = await client.readResource({ uri: "skill://judging-taste/SKILL.md" });
+    expect((read.contents[0] as { text: string }).text).toContain("name: judging-taste");
+    await client.close();
   });
 });

@@ -1,10 +1,11 @@
-// Inspection mode, for MCP directories such as Glama: the same tools over stdio, with no Letterboxd
-// data and a throwaway taste memory, so a directory can start the server and list its tools.
+// Inspection mode, for MCP directories such as Glama: the same tools and skills over stdio, with no
+// Letterboxd data and a throwaway taste memory, so a directory can start the server and list them.
 // Not a way to use it; the real server is the Worker (src/index.ts).
 //
 //   node --experimental-strip-types --no-warnings src/stdio.ts
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { inMemoryStore } from "./memory.ts";
 import { buildServer } from "./server.ts";
 
-await buildServer(null, inMemoryStore()).connect(new StdioServerTransport());
+const memory = inMemoryStore();
+serveStdio(() => buildServer(null, memory));

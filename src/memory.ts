@@ -53,6 +53,33 @@ function withFields<T extends Note>(note: T, f: NoteFields): T {
   return next;
 }
 
+/** At most this many example films per taste note. */
+export const MAX_EXAMPLES = 12;
+
+/** Adds examples (a film already there, by title and year, is replaced) and removes others by title. */
+export function editExamples(current: Example[], add: Example[], remove: string[]): Example[] {
+  const drop = new Set(remove.map(normalizeTitle));
+  const same = (a: Example, b: Example) => normalizeTitle(a.title) === normalizeTitle(b.title) && (a.year === null || b.year === null || a.year === b.year);
+  const kept = current.filter((e) => !drop.has(normalizeTitle(e.title)) && !add.some((a) => same(a, e)));
+  return [...kept, ...add];
+}
+
+/**
+ * A standing instruction: a short rule from the user that Claude follows in every chat
+ * (e.g. about spoilers). They are sent with the server's instructions, so they reach Claude
+ * even in chats where no tool is called.
+ */
+export interface StandingInstruction {
+  /** Short stable id ("s1", "s2", …). */
+  id: string;
+  text: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** Limits that keep the standing instructions well inside the server instructions Claude receives. */
+export const STANDING_LIMITS = { count: 8, chars: 300, total: 1200 } as const;
+
 export interface Pick {
   title: string;
   year: number | null;
@@ -62,6 +89,8 @@ export interface Pick {
   why: string;
   /** When it was saved to the list. Picks saved before 2026-11-22 have none. */
   addedAt?: string;
+  /** A film they've already seen and want to watch again: it leaves the list once they log a watch after addedAt. */
+  rewatch?: true;
 }
 
 /** A pick the user has since watched, kept so its reason can be compared with how it landed. */
@@ -106,6 +135,8 @@ export interface Memory {
   pastPicks?: PastPick[];
   /** Per-title records by IMDb id. Looked up per title (check_films), never loaded up front. */
   titles?: Record<string, TitleRecord>;
+  /** Rules the user wants followed in every chat; sent with the server's instructions. */
+  standing?: StandingInstruction[];
 }
 
 /** Load/save seam: KV in the Worker, a plain variable in tests. */
@@ -116,7 +147,7 @@ export interface MemoryStore {
 
 export const MEMORY_KEY = "memory";
 
-export const emptyMemory = (): Memory => ({ notes: [], overview: null, picks: null, pastPicks: [], titles: {} });
+export const emptyMemory = (): Memory => ({ notes: [], overview: null, picks: null, pastPicks: [], titles: {}, standing: [] });
 
 /** Tolerates a missing or partly-shaped stored value, and converts the old don't-recommend array into titles. */
 export function normalizeMemory(raw: unknown): Memory {
@@ -134,6 +165,7 @@ export function normalizeMemory(raw: unknown): Memory {
     picks: m.picks ?? null,
     pastPicks: Array.isArray(m.pastPicks) ? m.pastPicks : [],
     titles,
+    standing: Array.isArray(m.standing) ? m.standing : [],
   };
 }
 
@@ -229,6 +261,30 @@ export function archiveWatched(m: Memory, isWatched: (p: Pick) => boolean, now: 
     },
     moved,
   };
+}
+
+// ---------- standing instructions ----------
+
+/**
+ * Adds a standing instruction (no id), replaces one's text (id + text) or deletes one (id + null).
+ * Returns an error message instead when the id is unknown or a limit would be passed.
+ */
+export function setStanding(m: Memory, id: string | undefined, text: string | null, now: string): Memory | string {
+  const list = m.standing ?? [];
+  if (id !== undefined && !list.some((s) => s.id === id)) return `No standing instruction with id ${id}. Call get_memory to see the ids.`;
+  if (text === null) {
+    if (id === undefined) return "Pass the id of the standing instruction to delete.";
+    return { ...m, standing: list.filter((s) => s.id !== id) };
+  }
+  const next =
+    id === undefined
+      ? [...list, { id: `s${list.reduce((n, s) => Math.max(n, Number.parseInt(s.id.slice(1), 10) || 0), 0) + 1}`, text, createdAt: now, updatedAt: now }]
+      : list.map((s) => (s.id === id ? { ...s, text, updatedAt: now } : s));
+  const { count, total } = STANDING_LIMITS;
+  if (next.length > count) return `There can be at most ${count} standing instructions. Merge or delete one first.`;
+  const chars = next.reduce((n, s) => n + s.text.length, 0);
+  if (chars > total) return `Standing instructions can total at most ${total} characters (this would be ${chars}). Shorten them first.`;
+  return { ...m, standing: next };
 }
 
 // ---------- per-title records ----------

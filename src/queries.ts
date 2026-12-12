@@ -2,6 +2,8 @@ import type { Dataset, DatedFilm, DiaryEntry, Film, RatedFilm, Review } from "./
 
 export const DEFAULT_LIMIT = 50;
 export const MAX_LIMIT = 200;
+/** get_watched's brief rows are small, so a whole history fits in one call. */
+export const BRIEF_MAX_LIMIT = 1000;
 
 export interface Page<T> {
   total: number;
@@ -14,8 +16,8 @@ export interface PageOptions {
   offset?: number;
 }
 
-function page<T>(all: T[], o: PageOptions): Page<T> {
-  const limit = Math.min(Math.max(o.limit ?? DEFAULT_LIMIT, 1), MAX_LIMIT);
+function page<T>(all: T[], o: PageOptions, max = MAX_LIMIT): Page<T> {
+  const limit = Math.min(Math.max(o.limit ?? DEFAULT_LIMIT, 1), max);
   const offset = Math.max(o.offset ?? 0, 0);
   return { total: all.length, offset, items: all.slice(offset, offset + limit) };
 }
@@ -44,6 +46,17 @@ export interface WatchedOptions extends PageOptions {
   /** YYYY-MM-DD: only films watched on or before this day. */
   watchedTo?: string;
   sort?: WatchedSort;
+  /** Only name, year, rating, liked and whether there's a review, so a whole history fits in one call. */
+  brief?: boolean;
+}
+
+/** A brief get_watched row. */
+export interface BriefWatchedItem {
+  name: string;
+  year: number | null;
+  rating: number | null;
+  liked: boolean;
+  reviewed: boolean;
 }
 
 /** Reviews in get_watched are cut to this; get_reviews has the full text. */
@@ -67,7 +80,9 @@ const watchedSorters: Record<WatchedSort, (a: WatchedFilm, b: WatchedFilm) => nu
 export type WatchedItem = Omit<WatchedFilm, "watched">;
 
 /** Every watched film, rated or not: filterable, sortable (newest watch first by default), paginated. */
-export function getWatched(d: Dataset, o: WatchedOptions): Page<WatchedItem> {
+export function getWatched(d: Dataset, o: WatchedOptions & { brief: true }): Page<BriefWatchedItem>;
+export function getWatched(d: Dataset, o: WatchedOptions): Page<WatchedItem>;
+export function getWatched(d: Dataset, o: WatchedOptions): Page<WatchedItem | BriefWatchedItem> {
   const inRange = (day: string) => !!day && (o.watchedFrom === undefined || day >= o.watchedFrom) && (o.watchedTo === undefined || day <= o.watchedTo);
   const dated = o.watchedFrom !== undefined || o.watchedTo !== undefined;
   const filtered = getFilms(d).filter(
@@ -79,7 +94,15 @@ export function getWatched(d: Dataset, o: WatchedOptions): Page<WatchedItem> {
       (o.yearTo === undefined || (f.year !== null && f.year <= o.yearTo)) &&
       (!dated || (f.diaryDates.length ? f.diaryDates : [f.lastDate]).some(inRange)),
   );
-  const result = page(filtered.sort(watchedSorters[o.sort ?? "date_desc"]), o);
+  const sorted = filtered.sort(watchedSorters[o.sort ?? "date_desc"]);
+  if (o.brief) {
+    const result = page(sorted, o, BRIEF_MAX_LIMIT);
+    return {
+      ...result,
+      items: result.items.map((f) => ({ name: f.name, year: f.year, rating: f.rating, liked: f.liked, reviewed: f.reviews.length > 0 })),
+    };
+  }
+  const result = page(sorted, o);
   return {
     ...result,
     items: result.items.map(({ watched: _, ...f }) => ({
@@ -243,6 +266,19 @@ export interface SeenResult {
 
 export function hasSeen(d: Dataset, title: string, year?: number): SeenResult {
   return seenIn([...allFilms(d).values()], title, year);
+}
+
+/**
+ * Whether a watch-next film has been watched since it went on the list. A rewatch (a film they'd already
+ * seen) counts only once a diary entry on or after the day it was added shows up.
+ */
+export function watchedSinceAdded(d: Dataset | null, p: { title: string; year: number | null; addedAt?: string; rewatch?: true }): boolean {
+  if (!d) return false;
+  const seen = hasSeen(d, p.title, p.year ?? undefined);
+  if (!seen.exactMatch) return false;
+  if (!p.rewatch) return seen.matches.some((m) => m.watched);
+  const since = p.addedAt?.slice(0, 10);
+  return !!since && seen.matches.some((m) => m.diaryDates.some((day) => day >= since));
 }
 
 /** has_seen for a list of films, merging the user's lists only once. */

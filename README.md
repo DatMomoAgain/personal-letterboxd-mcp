@@ -17,16 +17,23 @@ scraping, no password.
 - Reads your watched films, ratings, reviews and watchlist. `check_films` gives everything known about
   a list of titles in one call; `find_film` gets IMDb ids and real ratings.
 - Keeps a **taste memory** in your own storage, not Claude's memory, and reads it first in every chat.
-  It asks before every write and is told not to overcorrect from one review.
-- Keeps your **watch next** list of films you've decided to watch, each with Claude's reason. Once
-  you've watched one, the reason stays so Claude can learn what landed.
-- Per title, for any film or series: a **don't-recommend** reason and one **note** about what you said
-  in chats.
+  It asks before every write.
+- Before it tells you what you like or dislike, it counts across everything you've rated, films that
+  don't fit included, instead of trusting a few that do.
+- **Standing instructions:** a few short rules of yours (no spoilers, say) that reach Claude in every
+  chat, even ones where it calls no tool.
+- Keeps your **watch next** list of films you've decided to watch (rewatches too), each with Claude's
+  reason. Once you've watched one, the reason stays so Claude can learn what landed.
+- Per title, for any film or series: a **don't-recommend** reason and one **title note** about what you
+  said in chats. Claude can read all title notes at once to spot patterns.
+- Ships its know-how as [skills](https://modelcontextprotocol.io/extensions/skills/overview) (judging
+  your taste, recommending, keeping the memory), so Claude loads the detailed guidance only when it
+  needs it. Clients without skill support read the same guides through a tool.
 
 **For you**, a private page:
 - **Watch next:** one pick at a time, with Claude's reason and IMDb, Rotten Tomatoes and Metacritic scores.
 - **Films:** a poster wall of everything you've watched, with search and filters.
-- **Taste:** Claude's overview and notes about your taste, with example films.
+- **Taste:** Claude's overview, your standing instructions, and notes about your taste with example films.
 - An upload box for a new Letterboxd export, from any device.
 
 ## Talking to it

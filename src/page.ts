@@ -5,7 +5,7 @@ import { type Example, type Memory, type Note, type PickReason, pickReasonFinder
 import { PAGE_SCRIPT } from "./pageScript.ts";
 import { type FilmRef, filmKey, type Posters, posterUrl } from "./posters.ts";
 import type { Ratings } from "./ratings.ts";
-import { getFilms, getTasteSummary, hasSeen, loggedFilmFinder, type WatchedFilm } from "./queries.ts";
+import { getFilms, getTasteSummary, hasSeen, loggedFilmFinder, type WatchedFilm, watchedSinceAdded } from "./queries.ts";
 import type { Dataset } from "./types.ts";
 
 export type UploadStatus = "ok" | "no-file" | "too-big" | "bad-zip" | "not-export";
@@ -96,9 +96,9 @@ function scores(ratings: Ratings | undefined, film: { title: string; imdbId?: st
 /** Picks not yet watched, flagged if they're on the watchlist. */
 function pendingPicks(data: Dataset | null, memory: Memory) {
   return (memory.picks?.items ?? []).flatMap((p) => {
+    if (watchedSinceAdded(data, p)) return []; // watched since: drop it
     const seen = data ? hasSeen(data, p.title, p.year ?? undefined) : null;
     const match = seen?.exactMatch ? seen.matches : [];
-    if (match.some((m) => m.watched)) return []; // watched since: drop it
     return [{ ...p, onWatchlist: match.some((m) => m.onWatchlist) }];
   });
 }
@@ -167,7 +167,7 @@ function watchView(data: Dataset | null, memory: Memory, at: Stamp, posters?: Po
         ${bg ? `<div class="pick-poster">${tile(posters, p, 342, i > 0)}</div>` : ""}
         <div class="pick-body">
           <h2>${esc(p.title)}</h2>
-          <p class="pick-meta">${p.year ?? ""}${p.onWatchlist ? ' <span class="badge">on your watchlist</span>' : ""}</p>
+          <p class="pick-meta">${p.year ?? ""}${p.rewatch ? ' <span class="badge">rewatch</span>' : ""}${p.onWatchlist ? ' <span class="badge">on your watchlist</span>' : ""}</p>
           ${scores(ratings, p)}
           <p class="why">${esc(p.why)}</p>
           ${note ? `<div class="picked told">${noteBox(note, (iso) => at(iso))}</div>` : ""}
@@ -417,6 +417,10 @@ function tasteView(data: Dataset | null, memory: Memory, at: Stamp, posters?: Po
   const overview = memory.overview
     ? `<div class="overview">${paragraphs(memory.overview.text)}<p class="fine">Written by Claude, ${at(memory.overview.updatedAt)}</p></div>`
     : "";
+  const standing = memory.standing?.length
+    ? `<div class="head"><h2>Standing instructions</h2><p class="fine">Claude follows these in every chat. To change one, tell Claude in a chat.</p></div>
+      <ul class="standing">${memory.standing.map((s) => `<li>${esc(s.text)}</li>`).join("")}</ul>`
+    : "";
   const groups = groupNotes(memory.notes);
   const themes = groups.length
     ? `<div class="themes">
@@ -435,6 +439,7 @@ function tasteView(data: Dataset | null, memory: Memory, at: Stamp, posters?: Po
     : `<p class="muted">No notes yet. Tell Claude about your taste in a chat, and the notes you agree on get saved here.</p>`;
   return `<section class="view" id="taste">
     ${overview}
+    ${standing}
     <div class="head">
       <h2>What Claude remembers</h2>
       <p class="fine">${memory.notes.length ? "To change or remove something, tell Claude in a chat." : ""}${
@@ -668,6 +673,8 @@ dialog .close{display:block;margin:22px 0 0 auto}
 
 .overview{max-width:68ch;font-size:18px;margin-bottom:40px}
 .overview p{margin-bottom:12px}
+.standing{max-width:68ch;margin:0 0 40px;padding-left:20px}
+.standing li{margin-bottom:8px}
 .head{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 18px;margin-bottom:16px}
 .head h2{font:800 32px/1 var(--display)}
 .themes{margin-bottom:56px}

@@ -245,6 +245,30 @@ describe("renderPage", () => {
     expect(html).toMatch(/<li class="ex mixed">[^]*?Unknown Doc<\/span><span class="ex-note">Mixed</);
   });
 
+  it("shows standing instructions on the Taste view, and keeps a rewatch on Watch next until a newer watch", () => {
+    const m: Memory = {
+      ...emptyMemory(),
+      standing: [{ id: "s1", text: "No <spoilers> during a watch.", createdAt: "", updatedAt: "" }],
+      picks: {
+        items: [
+          { title: "Se7en", year: 1995, imdbId: "tt0114369", why: "again", addedAt: "2026-11-01T00:00:00.000Z", rewatch: true },
+          { title: "Paddington 2", year: 2017, imdbId: "tt4468740", why: "comfort", addedAt: "2025-09-01T00:00:00.000Z", rewatch: true },
+        ],
+        updatedAt: "2026-11-01T00:00:00.000Z",
+      },
+    };
+    const html = render(fixture(), m);
+    const taste = section(html, "taste");
+    expect(taste).toContain("Standing instructions");
+    expect(taste).toContain("No &lt;spoilers&gt; during a watch.");
+    expect(section(render(fixture()), "taste")).not.toContain("Standing instructions");
+    // Se7en was last logged 2025-09-10, before it was added again; Paddington 2 has been watched since (2025-10-05).
+    const watch = section(html, "watch");
+    expect(watch).toContain("Se7en");
+    expect(watch).toContain(">rewatch<");
+    expect(watch).not.toContain("Paddington 2");
+  });
+
   it("rating and decade charts link to the matching films", () => {
     const html = render(fixture());
     expect(html).toContain('data-jump-rating="4"');

@@ -1,4 +1,4 @@
-import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
+import { createMcpHandler, isLegacyRequest, WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/server";
 import { buildDataset } from "./dataset.ts";
 import { filesFromZip } from "./exportZip.ts";
 import fontLatinExt from "./fonts/font-latin-ext.woff2";
@@ -79,25 +79,26 @@ function handleFont(request: Request, file: string): Response {
 }
 
 async function handleMcp(request: Request, env: Env): Promise<Response> {
-  // Stateless server: no server-initiated SSE stream (a GET would otherwise hang open forever)
-  // and no sessions to DELETE. Clients treat 405 on GET as "no stream".
+  // No server-initiated streams or sessions: every request is answered on its own. Clients treat 405 on GET as "no stream".
   if (request.method !== "POST") return notAllowed("POST");
-  const data = await env.LETTERBOXD.get<Dataset>(DATASET_KEY, "json");
-  const server = buildServer(data, kvMemoryStore(env.LETTERBOXD), {
-    tmdbToken: env.TMDB_TOKEN,
-    omdbKey: env.OMDB_KEY,
-    // The same cache the page uses, so a film looked up here is free on the page and vice versa.
-    ratingsStore: {
-      load: async () => (await env.LETTERBOXD.get<RatingsCache>(RATINGS_KEY, "json")) ?? {},
-      save: (cache) => env.LETTERBOXD.put(RATINGS_KEY, JSON.stringify(cache)),
-    },
-  });
-  // Stateless: a fresh server + transport per request, plain JSON responses.
-  const transport = new WebStandardStreamableHTTPServerTransport({
-    sessionIdGenerator: undefined,
-    enableJsonResponse: true,
-  });
-  await server.connect(transport);
+  // A fresh server per request.
+  const server = async () => {
+    const data = await env.LETTERBOXD.get<Dataset>(DATASET_KEY, "json");
+    return buildServer(data, kvMemoryStore(env.LETTERBOXD), {
+      tmdbToken: env.TMDB_TOKEN,
+      omdbKey: env.OMDB_KEY,
+      // The same cache the page uses, so a film looked up here is free on the page and vice versa.
+      ratingsStore: {
+        load: async () => (await env.LETTERBOXD.get<RatingsCache>(RATINGS_KEY, "json")) ?? {},
+        save: (cache) => env.LETTERBOXD.put(RATINGS_KEY, JSON.stringify(cache)),
+      },
+    });
+  };
+  // Clients on the 2026-07-28 protocol (needed for skills) get the SDK's handler. Older (2025) clients get
+  // plain JSON replies with no sessions, as before (the SDK's own fallback would answer them over SSE).
+  if (!(await isLegacyRequest(request))) return createMcpHandler(server, { legacy: "reject" }).fetch(request);
+  const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+  await (await server()).connect(transport);
   return transport.handleRequest(request);
 }
 
